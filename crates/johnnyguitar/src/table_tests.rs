@@ -133,3 +133,52 @@ fn not_installed_no_record() {
     let e = engine(false);
     assert!(e.script_tables().max_opcode <= FIRST_OPCODE);
 }
+
+/// What JohnnyGuitar BUILDS is the handler lists, never the declared slots. [`install`] writes a
+/// named record for every slot and leaves each handler at zero, so a slot in [`SLOTS`] - and its
+/// `kind`, which has no empty variant here - says what 5.28 declares and nothing about what runs.
+/// `commands::is_built` is the only answer to that, and every opcode it says yes to is one of the
+/// declared slots, once.
+#[test]
+fn is_built_is_the_handler_lists_not_the_declared_slots() {
+    let built: Vec<u32> = crate::commands::all().map(|&(o, _, _)| o).collect();
+    assert_eq!(built.len(), crate::commands::built());
+    let mut seen = std::collections::BTreeSet::new();
+    for opcode in built {
+        assert!(seen.insert(opcode), "{opcode:04x} built twice");
+        assert!(crate::commands::is_built(opcode), "{opcode:04x}");
+        assert!(
+            SLOTS.iter().any(|s| s.opcode == opcode),
+            "{opcode:04x} is built but is not a declared slot"
+        );
+    }
+    for slot in SLOTS.iter() {
+        assert_eq!(
+            crate::commands::is_built(slot.opcode),
+            seen.contains(&slot.opcode),
+            "{:04x} {}",
+            slot.opcode,
+            slot.name
+        );
+    }
+    // The table declares more than it builds, which is the whole reason this answer exists.
+    assert!(seen.len() < SLOTS.len());
+    assert!(!crate::commands::is_built(0));
+}
+
+/// Every name and alias is printable ASCII, so neither can hold a tab or a newline. A
+/// TAB-separated listing of this table (`nv-viewer --commands`) needs no escaping because of
+/// it, and a name is never empty, which would read as a missing field.
+#[test]
+fn every_slot_name_is_printable_ascii() {
+    for slot in SLOTS.iter() {
+        assert!(!slot.name.is_empty(), "{:04x}", slot.opcode);
+        for (what, text) in [("name", slot.name), ("alias", slot.alias)] {
+            assert!(
+                text.bytes().all(|b| (0x20..0x7f).contains(&b)),
+                "{:04x} {what} {text:?} is not printable ASCII",
+                slot.opcode
+            );
+        }
+    }
+}

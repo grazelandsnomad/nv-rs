@@ -78,6 +78,23 @@ fn every_slot_is_the_sources() {
 /// once from it): opcode, names, needing a reference, the counted parameters (type and
 /// optional), whether a list is set, the execute (JIP's own, none, or the exe's for an empty
 /// slot), the expression parser, the eval, the flags and the return type.
+/// Every name and alias is printable ASCII, so neither can hold a tab or a newline. A
+/// TAB-separated listing of this table (`nv-viewer --commands`) needs no escaping because of
+/// it, and a name is never empty, which would read as a missing field.
+#[test]
+fn every_slot_name_is_printable_ascii() {
+    for slot in SLOTS.iter() {
+        assert!(!slot.name.is_empty(), "{:04x}", slot.opcode);
+        for (what, text) in [("name", slot.name), ("alias", slot.alias)] {
+            assert!(
+                text.bytes().all(|b| (0x20..0x7f).contains(&b)),
+                "{:04x} {what} {text:?} is not printable ASCII",
+                slot.opcode
+            );
+        }
+    }
+}
+
 #[test]
 fn every_slot_is_what_the_dll_registers() {
     let rows = rows(include_str!("../data/dll-57.30.tsv"));

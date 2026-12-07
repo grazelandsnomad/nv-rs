@@ -33,6 +33,20 @@ OPTIONS:
     --check                  only check the installation (FalloutNV.exe is 1.4.0.525) and
                              what the run will find, print it and end: status 0 when the
                              game can start, 1 when not
+    --commands               print the script commands the built-in extenders declare and
+                             whether this build implements each one, one a line, fields
+                             split by tabs: OPCODE (four hex digits) / PLUGIN (xnvse,
+                             jipln or johnnyguitar) / NAME / ALIAS (empty for none) /
+                             BUILT (yes or no). Reads nothing and needs no game files.
+                             BUILT is what this build can do, NOT what a run will offer:
+                             whether a plugin answers installed at all is a per-run
+                             setting (NV_JIP_INSTALLED, on in fixes and off in vanilla;
+                             NV_JG_INSTALLED, off in every preset), and a plugin that
+                             answers not-installed puts none of its commands in the
+                             table. Today the column only varies for johnnyguitar: every
+                             xnvse and jipln command listed is built. The game's own
+                             commands are not listed: they are in the executable, not in
+                             a table here
     -h, --help               print this
 
 Other arguments (the removed viewer's place name, --walk, --physics, --wait, --background,
@@ -219,6 +233,71 @@ fn command_line() -> Vec<OsString> {
     }
 }
 
+/// `--commands`: the script commands the built-in extenders declare, and whether this build
+/// implements each one. [`USAGE`] documents the fields; [`commands`] prints what this returns.
+///
+/// Read from the declaration tables as data - [`nvse::names::NAMES`], [`jip::slots::SLOTS`] and
+/// [`johnnyguitar::slots::SLOTS`], each with its crate's `commands::is_built` - so it needs no
+/// `Engine`, no game files and no install, and answers the same wherever it runs.
+///
+/// Two limits, both in [`USAGE`] as well because a caller has to know them. Whether a plugin
+/// answers "installed" at all is a per-run setting (`jip::set_answers_installed`,
+/// `johnnyguitar::set_answers_installed`), so this is the table the build CAN make, not the one a
+/// given run will hold. And the game's own commands are not here: they live in the executable,
+/// not in a table this can read.
+///
+/// JIP's padding slots are left out by their [`jip::table::Kind::Empty`] kind rather than by
+/// their `NONE` name, so the generated `slots.rs` is free to name them anything. No name holds a
+/// tab or a newline, so the fields need no escaping; each crate's own tests pin that.
+fn commands_text() -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let mut row = |opcode: u32, plugin: &str, name: &str, alias: &str, built: bool| {
+        let built = if built { "yes" } else { "no" };
+        // Writing to a String cannot fail.
+        let _ = writeln!(out, "{opcode:04x}\t{plugin}\t{name}\t{alias}\t{built}");
+    };
+    // `is_built` is O(all commands), so the one list it would rebuild per call is hoisted here,
+    // as `nvse::table::install` hoists it for the same loop.
+    let xnvse: std::collections::BTreeSet<u32> =
+        nvse::commands::all().iter().map(|c| c.opcode).collect();
+    for (i, (name, alias)) in nvse::names::NAMES.iter().enumerate() {
+        let opcode = nvse::names::FIRST_OPCODE + i as u32;
+        // The twenty `con_` names are re-exports of the console's own records, built without a
+        // handler of xNVSE's own (`nvse::commands::is_built`).
+        let built = xnvse.contains(&opcode) || name.starts_with("con_");
+        row(opcode, "xnvse", name, alias, built);
+    }
+    for slot in jip::slots::SLOTS
+        .iter()
+        .filter(|s| s.kind != jip::table::Kind::Empty)
+    {
+        row(
+            slot.opcode,
+            "jipln",
+            slot.name,
+            slot.alias,
+            jip::commands::is_built(slot.opcode),
+        );
+    }
+    for slot in johnnyguitar::slots::SLOTS.iter() {
+        row(
+            slot.opcode,
+            "johnnyguitar",
+            slot.name,
+            slot.alias,
+            johnnyguitar::commands::is_built(slot.opcode),
+        );
+    }
+    out
+}
+
+/// `--commands`, printed. `print!` rather than a locked `BufWriter` so that a closed pipe ends
+/// the process as it does for `--find` above, instead of being swallowed.
+fn commands() {
+    print!("{}", commands_text());
+}
+
 /// The game's master file, which a Data folder holds.
 const MAIN_MASTER: &str = "FalloutNV.esm";
 
@@ -299,6 +378,11 @@ fn run() {
     }
     if raw.first().map(OsString::as_os_str) == Some(std::ffi::OsStr::new("--install-mods")) {
         install_mods(&raw);
+        return;
+    }
+    // Before `parse`, which wants a DATA FOLDER: this answers without one.
+    if raw.first().map(OsString::as_os_str) == Some(std::ffi::OsStr::new("--commands")) {
+        commands();
         return;
     }
     #[cfg(not(windows))]
@@ -577,5 +661,65 @@ mod tests {
                 .unwrap()
                 .check
         );
+    }
+
+    /// [`commands_text`]'s output, which is a contract a mod manager parses: the field order
+    /// and count, the opcode's width, the plugin tags [`USAGE`] promises, and the `yes`/`no`
+    /// spelling. The counts are each crate's own declared table, so a table shrinking silently
+    /// shows up here as well: 654 xNVSE names, JIP's 1,150 slots less its 32 padding ones, and
+    /// JohnnyGuitar's 375.
+    #[test]
+    fn commands_lists_every_declared_command_once() {
+        let text = commands_text();
+        let lines: Vec<&str> = text.lines().collect();
+
+        let padding = jip::slots::SLOTS
+            .iter()
+            .filter(|s| s.kind == jip::table::Kind::Empty)
+            .count();
+        let expected = nvse::names::NAMES.len()
+            + (jip::slots::SLOTS.len() - padding)
+            + johnnyguitar::slots::SLOTS.len();
+        assert_eq!(lines.len(), expected);
+        assert_eq!(padding, 32, "JIP's padding slots, which are left out");
+
+        for line in &lines {
+            let f: Vec<&str> = line.split('\t').collect();
+            assert_eq!(f.len(), 5, "{line:?}");
+            assert_eq!(f[0].len(), 4, "{line:?}");
+            assert!(u32::from_str_radix(f[0], 16).is_ok(), "{line:?}");
+            assert!(
+                matches!(f[1], "xnvse" | "jipln" | "johnnyguitar"),
+                "{line:?}"
+            );
+            // A name is never empty - an empty one would read as a missing field. An alias may be.
+            assert!(!f[2].is_empty(), "{line:?}");
+            assert!(matches!(f[4], "yes" | "no"), "{line:?}");
+        }
+
+        // One row from each plugin, including the only one of the three whose answer varies.
+        assert_eq!(lines[0], "1400\txnvse\tGetNVSEVersion\t\tyes");
+        assert!(lines.contains(&"2755\tjipln\tSetCombatDisabled\t\tyes"));
+        assert!(lines.contains(&"3165\tjohnnyguitar\tGetQuestFailed\tGetQF\tno"));
+        // The padding slots really are gone: 0x2213 is one of them.
+        assert!(!lines.iter().any(|l| l.starts_with("2213\t")));
+    }
+
+    /// Every plugin tag the output can carry is one [`USAGE`] names, and the three sections come
+    /// out in the order it lists them.
+    #[test]
+    fn commands_sections_are_in_the_documented_order() {
+        let text = commands_text();
+        let tags: Vec<&str> = text
+            .lines()
+            .map(|l| l.split('\t').nth(1).unwrap())
+            .collect();
+        let mut seen = Vec::new();
+        for tag in tags {
+            if seen.last() != Some(&tag) {
+                seen.push(tag);
+            }
+        }
+        assert_eq!(seen, vec!["xnvse", "jipln", "johnnyguitar"]);
     }
 }

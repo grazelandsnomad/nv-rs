@@ -34,6 +34,17 @@ pub fn built() -> usize {
     all().count()
 }
 
+/// Whether `opcode` is a built command, rather than one JohnnyGuitar's table only declares.
+///
+/// The difference matters here in a way it does not for the other built-ins: once JohnnyGuitar
+/// answers "installed", [`crate::table::install`] writes a *named* record for all 375 slots and
+/// leaves every handler at zero, and only [`self::install`] fills in the ones built so far. So a
+/// slot's presence in [`crate::slots::SLOTS`], and its `kind`, say what 5.28 declares - not what
+/// runs. The lists in this module are the only thing that says that.
+pub fn is_built(opcode: u32) -> bool {
+    all().any(|&(o, _, _)| o == opcode)
+}
+
 /// Every built command's handlers into the table.
 pub fn install(e: &mut Engine) {
     for &(opcode, execute, eval) in all() {

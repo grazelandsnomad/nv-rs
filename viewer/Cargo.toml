@@ -14,6 +14,10 @@ host = { path = "../crates/host" }
 # the built-in xNVSE's version for installers that ask for it.
 mod-chooser = { path = "../crates/mod-chooser" }
 nvse = { path = "../crates/nvse" }
+# --commands: the built-in extenders' own declaration tables, read as data. Both are already
+# compiled for `host`, which re-exports neither, so they are named here too.
+jip = { path = "../crates/jip" }
+johnnyguitar = { path = "../crates/johnnyguitar" }
 
 # Linux and macOS: `--find`, the game and saves folders `play.sh` offers.
 [target.'cfg(not(windows))'.dependencies]

@@ -83,6 +83,38 @@ pub fn all() -> Vec<&'static Command> {
         .collect()
 }
 
+/// Whether `opcode` is one of xNVSE's commands that a script can call here.
+///
+/// Two ways a command gets there, both in [`crate::table::install`]: a command in [`all`] gets
+/// the handler written beside it, and one of the twenty whose name starts with `con_` is the
+/// console's own record copied under a script opcode with the new long name
+/// (`ImportConsoleCommand` (xNVSE)), so its handler is the game's. Those twenty are built
+/// without being in [`all`], and their `con_` prefix is how a caller tells them apart.
+///
+/// **The `con_` half is an assumption**, and worth naming because this answers from the table
+/// alone. `install` copies a console record only when the lookup finds one, and writes a record
+/// with no handler at all when it does not; this cannot do that lookup, so it answers yes for a
+/// `con_` name whether or not the running game's console holds it. That the exe's console table
+/// holds all twenty is what xNVSE itself relies on in re-exporting them, and nothing here pins
+/// it against `FalloutNV.exe` 1.4.0.525 - `table::tests::every_console_re_export_is_its_console_record`
+/// builds the console records it then looks up.
+///
+/// Together the two are all 654 of [`crate::names::NAMES`] - 634 and 20, as
+/// `table::tests::the_count_of_built_commands` pins - so this answers yes across xNVSE's whole
+/// range today.
+///
+/// Costs a walk of [`all`], which builds its list each call: a caller asking for many opcodes
+/// should collect the opcodes of [`all`] once instead, as [`crate::table::install`] does.
+pub fn is_built(opcode: u32) -> bool {
+    let Some(index) = opcode.checked_sub(crate::names::FIRST_OPCODE) else {
+        return false;
+    };
+    let Some((name, _)) = crate::names::NAMES.get(index as usize) else {
+        return false;
+    };
+    name.starts_with("con_") || all().iter().any(|c| c.opcode == opcode)
+}
+
 /// The arguments a read stored, as xNVSE's output variables hold them after `ExtractArgs`: each
 /// read argument in its slot, the rest at the value the command initialised it to.
 pub struct Read {

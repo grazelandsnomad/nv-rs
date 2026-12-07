@@ -1515,6 +1515,8 @@ dependencies = [
  "engine-platform",
  "game-folders",
  "host",
+ "jip",
+ "johnnyguitar",
  "mod-chooser",
  "mod-install",
  "nvse",

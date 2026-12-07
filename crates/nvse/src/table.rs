@@ -867,6 +867,51 @@ pub(crate) mod tests {
         assert_eq!(built.len() + console, 654);
     }
 
+    /// [`crate::commands::is_built`] answers for both ways a command of xNVSE's range gets a
+    /// handler in [`install`]: the ones [`crate::commands::all`] carries, and the console
+    /// re-exports, whose record is the console's own copied under a script opcode. Every name
+    /// is one or the other and none is both, so the answer is yes across the range; outside it,
+    /// and one past the last name, it is no.
+    #[test]
+    fn is_built_covers_the_commands_and_the_console_re_exports() {
+        let listed: std::collections::BTreeSet<u32> =
+            crate::commands::all().iter().map(|c| c.opcode).collect();
+        for (i, (name, _)) in NAMES.iter().enumerate() {
+            let opcode = FIRST_OPCODE + i as u32;
+            assert!(crate::commands::is_built(opcode), "{opcode:04x} {name}");
+            assert_eq!(
+                listed.contains(&opcode),
+                !name.starts_with("con_"),
+                "{opcode:04x} {name}: a re-export is not also a built command"
+            );
+        }
+        // Below the range, one past the last name, far above it, and a JIP opcode: each has to
+        // answer no, and the last two prove the index is rejected rather than the subtraction.
+        assert!(!crate::commands::is_built(FIRST_OPCODE - 1));
+        assert!(!crate::commands::is_built(
+            FIRST_OPCODE + NAMES.len() as u32
+        ));
+        assert!(!crate::commands::is_built(0x2755));
+        assert!(!crate::commands::is_built(u32::MAX));
+        assert!(!crate::commands::is_built(0));
+    }
+
+    /// Every name and alias is printable ASCII, so neither can hold a tab or a newline. A
+    /// TAB-separated listing of this table (`nv-viewer --commands`) needs no escaping because of
+    /// it, and a name is never empty, which would read as a missing field.
+    #[test]
+    fn every_name_is_printable_ascii() {
+        for (name, alias) in NAMES.iter() {
+            assert!(!name.is_empty());
+            for (what, text) in [("name", name), ("alias", alias)] {
+                assert!(
+                    text.bytes().all(|b| (0x20..0x7f).contains(&b)),
+                    "{what} {text:?} is not printable ASCII"
+                );
+            }
+        }
+    }
+
     /// Every record of xNVSE's range carries xNVSE's parse word: each of the 109 commands of
     /// [`PARSE_WORDS`] its own, every other command (built or not, console copies aside) the
     /// default one. Each listed name is one of xNVSE's commands, once.
